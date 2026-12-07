@@ -16,36 +16,35 @@ jobs:
     - name: Add MSBuild to PATH
       uses: microsoft/setup-msbuild@v2
 
-    - name: Install Windows Driver Kit (WDK)
+    - name: Install WDK and ATL
       run: |
         # Устанавливаем WDK
         winget install --id Microsoft.WindowsWDK.10.0.22621 --accept-package-agreements --accept-source-agreements --silent
-        # Добавляем пути к WDK в переменные среды, чтобы msbuild их нашел
-        echo "C:\Program Files (x86)\Windows Kits\10\bin\10.0.22621.0\x64" >> $env:GITHUB_PATH
-        echo "C:\Program Files (x86)\Windows Kits\10\Include\10.0.22621.0\km" >> $env:GITHUB_PATH
+        
+        # Устанавливаем ATL через Visual Studio Installer (нужно для spoof_checker)
+        # Используем vswhere, чтобы найти путь к установщику VS
+        $vsInstaller = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+        & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vs_installer.exe" modify --installPath "$vsInstaller" --add Microsoft.VisualStudio.Component.VC.ATL --quiet --norestart | Out-Null
 
-    - name: Find Solution and Build
+    - name: Fix Clang Flags (Disable Obfuscator)
       run: |
-        # Ищем файл .sln или .vcxproj в репозитории
-        $sln = Get-ChildItem -Path . -Filter *.sln -Recurse | Select-Object -First 1
-        if ($sln) {
-            Write-Host "Found solution: $($sln.FullName)"
-            msbuild $sln.FullName /p:Configuration=Release /p:Platform=x64 /m
-        } else {
-            $vcxproj = Get-ChildItem -Path . -Filter *.vcxproj -Recurse | Select-Object -First 1
-            if ($vcxproj) {
-                Write-Host "Found project: $($vcxproj.FullName)"
-                msbuild $vcxproj.FullName /p:Configuration=Release /p:Platform=x64 /m
-            } else {
-                Write-Error "No .sln or .vcxproj files found!"
-                exit 1
-            }
+        # Ищем файл проекта driver_shellcode и удаляем флаг "-mllvm -sub"
+        $projFile = "driver_shellcode\driver_shellcode.vcxproj"
+        if (Test-Path $projFile) {
+            $content = Get-Content $projFile -Raw
+            $content = $content -replace '-mllvm -sub', ''
+            Set-Content -Path $projFile -Value $content
+            Write-Host "Removed obfuscator flag from $projFile"
         }
+
+    - name: Build Solution
+      run: |
+        msbuild .\ultimate_spoofer.sln /p:Configuration=Release /p:Platform=x64 /m
 
     - name: Upload Artifact
       uses: actions/upload-artifact@v4
       with:
-        name: Spoofer-Driver
+        name: Spoofer-Build
         path: |
           **/*.sys
           **/*.exe
