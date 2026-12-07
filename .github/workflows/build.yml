@@ -1,0 +1,51 @@
+name: Build Driver
+
+on:
+  push:
+    branches: [ "master" ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+
+    steps:
+    - name: Checkout repository
+      uses: actions/checkout@v4
+
+    - name: Add MSBuild to PATH
+      uses: microsoft/setup-msbuild@v2
+
+    - name: Install Windows Driver Kit (WDK)
+      run: |
+        # Устанавливаем WDK
+        winget install --id Microsoft.WindowsWDK.10.0.22621 --accept-package-agreements --accept-source-agreements --silent
+        # Добавляем пути к WDK в переменные среды, чтобы msbuild их нашел
+        echo "C:\Program Files (x86)\Windows Kits\10\bin\10.0.22621.0\x64" >> $env:GITHUB_PATH
+        echo "C:\Program Files (x86)\Windows Kits\10\Include\10.0.22621.0\km" >> $env:GITHUB_PATH
+
+    - name: Find Solution and Build
+      run: |
+        # Ищем файл .sln или .vcxproj в репозитории
+        $sln = Get-ChildItem -Path . -Filter *.sln -Recurse | Select-Object -First 1
+        if ($sln) {
+            Write-Host "Found solution: $($sln.FullName)"
+            msbuild $sln.FullName /p:Configuration=Release /p:Platform=x64 /m
+        } else {
+            $vcxproj = Get-ChildItem -Path . -Filter *.vcxproj -Recurse | Select-Object -First 1
+            if ($vcxproj) {
+                Write-Host "Found project: $($vcxproj.FullName)"
+                msbuild $vcxproj.FullName /p:Configuration=Release /p:Platform=x64 /m
+            } else {
+                Write-Error "No .sln or .vcxproj files found!"
+                exit 1
+            }
+        }
+
+    - name: Upload Artifact
+      uses: actions/upload-artifact@v4
+      with:
+        name: Spoofer-Driver
+        path: |
+          **/*.sys
+          **/*.exe
